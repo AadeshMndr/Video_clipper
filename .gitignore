@@ -1,0 +1,7 @@
+__pycache__/
+input/
+output/
+temp_frames/
+video_storage/
+*.pt
+*.ts
