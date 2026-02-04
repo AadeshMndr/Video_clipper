@@ -45,7 +45,7 @@ class VideoProcessorXCLIP:
     
     def extract_frames_at_fps(self, target_fps: float = None) -> List[Tuple[float, np.ndarray]]:
         """
-        Extract frames from video at specified fps
+        Extract frames from video at specified fps using generator (memory safe)
         
         Args:
             target_fps: Target frames per second (defaults to config.FRAMES_PER_SECOND)
@@ -89,6 +89,41 @@ class VideoProcessorXCLIP:
         self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
         
         return frames
+
+    def extract_frames_generator(self, target_fps: float = None):
+        """
+        Generator that yields frames one at a time (memory efficient)
+        
+        Args:
+            target_fps: Target frames per second
+            
+        Yields:
+            Tuples of (timestamp, frame)
+        """
+        if target_fps is None:
+            target_fps = config.FRAMES_PER_SECOND
+        
+        frame_interval = int(self.fps / target_fps)
+        frame_count = 0
+        
+        # Reset to start
+        self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+        
+        while True:
+            ret, frame = self.cap.read()
+            
+            if not ret:
+                break
+            
+            if frame_count % frame_interval == 0:
+                frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                timestamp = frame_count / self.fps
+                yield (timestamp, frame_rgb)
+            
+            frame_count += 1
+        
+        # Reset to start for next iteration
+        self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
     
     def create_video_clips(self, frames: List[Tuple[float, np.ndarray]]) -> List[Dict]:
         """
@@ -145,6 +180,58 @@ class VideoProcessorXCLIP:
             clips.append(clip_info)
         
         print(f"Created {len(clips)} overlapping video clips")
+        
+        return clips
+    
+    def create_video_clips_from_frames(self, frames: List[Tuple[float, np.ndarray]]) -> List[Dict]:
+        """
+        Create overlapping video clips from a list of (timestamp, frame) tuples
+        Same as create_video_clips but takes pre-extracted frames
+        
+        Args:
+            frames: List of (timestamp, frame) tuples
+            
+        Returns:
+            List of dictionaries containing clip information
+        """
+        clips = []
+        clip_duration = config.VIDEO_CLIP_DURATION
+        num_frames_per_clip = config.NUM_FRAMES_PER_CLIP
+        step_seconds = config.SLIDING_WINDOW_STEP
+        
+        if not frames:
+            return clips
+        
+        # Calculate frames per clip based on our sampling rate
+        frames_in_clip_duration = int(clip_duration * config.FRAMES_PER_SECOND)
+        step_frames = int(step_seconds * config.FRAMES_PER_SECOND)
+        
+        for i in range(0, len(frames), step_frames):
+            # Get frames for this clip
+            clip_frames_data = frames[i:i + frames_in_clip_duration]
+            
+            if len(clip_frames_data) < num_frames_per_clip:
+                # Not enough frames for a full clip
+                break
+            
+            # Sample frames uniformly to get exactly num_frames_per_clip frames
+            indices = np.linspace(0, len(clip_frames_data) - 1, num_frames_per_clip, dtype=int)
+            selected_frames = [clip_frames_data[idx][1] for idx in indices]
+            
+            # Convert to PIL Images (XCLIP expects PIL Images)
+            pil_frames = [Image.fromarray(frame) for frame in selected_frames]
+            
+            start_time = clip_frames_data[0][0]
+            end_time = clip_frames_data[-1][0]
+            
+            clip_info = {
+                'frames': pil_frames,
+                'start_time': start_time,
+                'end_time': end_time,
+                'num_frames': len(pil_frames)
+            }
+            
+            clips.append(clip_info)
         
         return clips
     

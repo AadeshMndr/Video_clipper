@@ -8,6 +8,7 @@ import sys
 import argparse
 from pathlib import Path
 from datetime import datetime
+import numpy as np
 import config_xclip as config
 from video_processor_xclip import VideoProcessorXCLIP
 from xclip_matcher import XCLIPMatcher
@@ -51,7 +52,7 @@ def validate_inputs(video_path: str, text_prompt: str) -> bool:
     return True
 
 
-def process_video(video_path: str, text_prompt: str, output_dir: str = None) -> list[str]:
+def process_video(video_path: str, text_prompt: str, output_dir: str = None, use_chunks: bool = False) -> list[str]:
     """
     Process video and extract matching segments
     
@@ -59,6 +60,7 @@ def process_video(video_path: str, text_prompt: str, output_dir: str = None) -> 
         video_path: Path to input video file
         text_prompt: Text description to match
         output_dir: Output directory (optional)
+        use_chunks: If True, process large video in temporal chunks
         
     Returns:
         List of paths to extracted clip files
@@ -84,22 +86,71 @@ def process_video(video_path: str, text_prompt: str, output_dir: str = None) -> 
     extracted_clips = []
     
     with VideoProcessorXCLIP(video_path) as processor:
-        # Extract frames at reduced fps (2 fps as requested)
-        frames = processor.extract_frames_at_fps(config.FRAMES_PER_SECOND)
+        # Check video duration and decide on chunking strategy
+        video_duration = processor.duration
+        should_use_chunks = use_chunks or (video_duration > 120)  # Auto-chunk if > 2 minutes
         
-        # Create video clips for XCLIP
-        video_clips = processor.create_video_clips(frames)
+        if should_use_chunks and video_duration > 120:
+            print(f"Large video detected ({video_duration:.0f}s) - using chunked processing")
+            print()
+            
+            # Process in temporal chunks
+            chunk_duration = 30  # seconds
+            num_chunks = int(np.ceil(video_duration / chunk_duration))
+            
+            print(f"Processing in {num_chunks} chunks of {chunk_duration}s each")
+            print()
+            
+            all_matching_segments = []
+            
+            for chunk_idx in range(num_chunks):
+                chunk_start = chunk_idx * chunk_duration
+                chunk_end = min((chunk_idx + 1) * chunk_duration, video_duration)
+                
+                print(f"[Chunk {chunk_idx + 1}/{num_chunks}] Processing {chunk_start:.0f}s - {chunk_end:.0f}s")
+                
+                # Extract frames for this chunk
+                frames = processor.extract_frames_at_fps(config.FRAMES_PER_SECOND)
+                
+                # Filter frames to this chunk
+                chunk_frames = [(t, f) for t, f in frames if chunk_start <= t < chunk_end]
+                
+                if not chunk_frames:
+                    print(f"  No frames in this chunk, skipping")
+                    continue
+                
+                # Create video clips for this chunk
+                video_clips = processor.create_video_clips_from_frames(chunk_frames)
+                
+                # Find matching segments in this chunk
+                matching_segments = matcher.find_matching_segments(video_clips, text_prompt)
+                all_matching_segments.extend(matching_segments)
+                
+                print(f"  ✓ Chunk complete - Found {len(matching_segments)} matches")
+                print()
+                
+                # Clean up to free memory
+                del frames, chunk_frames, video_clips, matching_segments
+                import gc
+                gc.collect()
+        else:
+            # Standard processing for small videos
+            # Extract frames at reduced fps (2 fps as requested)
+            frames = processor.extract_frames_at_fps(config.FRAMES_PER_SECOND)
+            
+            # Create video clips for XCLIP
+            video_clips = processor.create_video_clips(frames)
+            
+            # Find matching segments
+            all_matching_segments = matcher.find_matching_segments(video_clips, text_prompt)
         
-        # Find matching segments
-        matching_segments = matcher.find_matching_segments(video_clips, text_prompt)
-        
-        if not matching_segments:
+        if not all_matching_segments:
             print("\nNo matching segments found!")
             print(f"Try lowering the similarity threshold (current: {config.SIMILARITY_THRESHOLD})")
             return []
         
         # Merge overlapping segments
-        merged_segments = matcher.merge_overlapping_segments(matching_segments)
+        merged_segments = matcher.merge_overlapping_segments(all_matching_segments)
         
         # Filter by duration
         filtered_segments = matcher.filter_by_duration(merged_segments)
@@ -161,6 +212,8 @@ Configuration:
                        help=f'Similarity threshold (default: {config.SIMILARITY_THRESHOLD})')
     parser.add_argument('--fps', type=float,
                        help=f'Frame sampling rate (default: {config.FRAMES_PER_SECOND})')
+    parser.add_argument('--chunks', action='store_true',
+                       help='Force chunked processing for large videos (auto-enabled for videos >2 min)')
     
     args = parser.parse_args()
     
@@ -183,7 +236,7 @@ Configuration:
         print(f"Prompt: '{args.prompt}'")
         print()
         
-        extracted_clips = process_video(args.video, args.prompt, args.output)
+        extracted_clips = process_video(args.video, args.prompt, args.output, use_chunks=args.chunks)
         
         # Print summary
         print("=" * 70)

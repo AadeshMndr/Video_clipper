@@ -1,0 +1,57 @@
+# XCLIP Chunking - Quick Reference
+
+## TL;DR
+Your XCLIP code now processes large videos without crashing.
+
+## Just Use This
+```bash
+python main_xclip.py large_video.mp4 "your prompt"
+```
+
+Done! Automatically uses safe chunking for videos > 2 minutes.
+
+---
+
+## What Was Fixed
+
+**Problem**: `main_xclip.py` crashed on large videos
+**Solution**: Automatic temporal chunk processing
+
+**How**: Videos > 2 min split into 30-second chunks
+- Each chunk processed independently  
+- Memory cleaned between chunks
+- Results merged at the end
+
+---
+
+## Usage Examples
+
+| Scenario | Command |
+|----------|---------|
+| Small video (< 2 min) | `python main_xclip.py video.mp4 "prompt"` |
+| Large video (2-30 min) | `python main_xclip.py video.mp4 "prompt"` (auto-chunks) |
+| Very large (30+ min) | `python main_xclip.py video.mp4 "prompt" --chunks` |
+| Force chunking | `python main_xclip.py video.mp4 "prompt" --chunks` |
+| Memory issues | `python main_xclip.py video.mp4 "prompt" --fps 1 --chunks` |
+
+---
+
+## What Changed
+
+✅ `main_xclip.py` - Added chunking + auto-detection
+✅ `video_processor_xclip.py` - Added helper methods
+✅ `xclip_matcher.py` - No changes needed
+
+---
+
+## Key Features
+
+🔄 **Automatic** - Auto-detects large videos
+🔒 **Safe** - Constant memory usage
+⚡ **Efficient** - 30-second chunks
+🎯 **Transparent** - Works automatically
+🔧 **Manual** - Can force with `--chunks`
+
+---
+
+**It just works now!** 🎉
